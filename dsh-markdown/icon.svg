@@ -1,0 +1,11 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="markdown-toc-accent" x1="9" y1="6" x2="28" y2="31" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#B3A4EA" />
+      <stop offset="1" stop-color="#7166C8" />
+    </linearGradient>
+  </defs>
+  <rect x="8.5" y="5.5" width="19" height="25" rx="2.5" stroke="url(#markdown-toc-accent)" stroke-width="2.4" />
+  <path d="M8.5 12.5h19" stroke="url(#markdown-toc-accent)" stroke-width="2" opacity="0.55" />
+  <path d="M13 17h10M13 22h7M13 27h10" stroke="url(#markdown-toc-accent)" stroke-width="2.2" stroke-linecap="round" />
+</svg>

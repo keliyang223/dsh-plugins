@@ -1,0 +1,14 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="file-to-chat-accent" x1="8" y1="6" x2="30" y2="31" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7AB8F2" />
+      <stop offset="1" stop-color="#5279D8" />
+    </linearGradient>
+  </defs>
+  <path d="M8.5 5.5h10l5 5v8" stroke="url(#file-to-chat-accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M18.5 5.5v5h5" stroke="url(#file-to-chat-accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M8.5 9v19a2 2 0 0 0 2 2h6" stroke="url(#file-to-chat-accent)" stroke-width="2.4" stroke-linecap="round" />
+  <path d="M12 15h5M12 20h4" stroke="url(#file-to-chat-accent)" stroke-width="2.2" stroke-linecap="round" />
+  <path d="M20 20.5h8a2.5 2.5 0 0 1 2.5 2.5v4a2.5 2.5 0 0 1-2.5 2.5h-4l-3 2.8v-2.8h-1a2.5 2.5 0 0 1-2.5-2.5v-4a2.5 2.5 0 0 1 2.5-2.5Z" fill="url(#file-to-chat-accent)" fill-opacity="0.18" stroke="url(#file-to-chat-accent)" stroke-width="2.2" stroke-linejoin="round" />
+  <path d="M23 24.2h4.5" stroke="url(#file-to-chat-accent)" stroke-width="2" stroke-linecap="round" />
+</svg>

@@ -2,15 +2,15 @@
 
 [简体中文](README.md)
 
-A plugin for DeepSeek Harness Web `0.1.7-rc.1` that edits text files in the right-hand preview, creates and renames files or folders, or moves entries to the host OS Trash (Recycle Bin on Windows), from the workspace file tree.
+A plugin for DeepSeek Harness desktop `0.3.0-rc.3` (Web UI) that edits text files in the right-hand preview, creates and renames files or folders, or moves entries to the host OS Trash (Recycle Bin on Windows), from the workspace file tree's shared context menu.
 
 ## Usage
 
 - Choose **编辑源文件** (Edit source) in the viewer selector to edit text files with automatic saving. `.md` and `.markdown` files use this source editor too.
 - Trash labels follow the DSH Host OS, which can differ from the browser OS: Windows hosts display **移到回收站** (Move to Recycle Bin); other hosts display **移到废纸篓** (Move to Trash).
-- Right-click a **directory** for **新建文件** (New file), **新建文件夹** (New folder), **重命名** (Rename), or **移到废纸篓** (Move to Trash); provide a single filename or folder name. Right-click a **regular file** for Rename or Move to Trash. Renaming changes only the basename, not the parent folder, and refuses an existing destination. Empty tree space has no such actions. Confirm before moving a file or folder; a folder moves together with all its contents and can be restored from macOS Trash or Windows Recycle Bin. A failed move never falls back to permanent deletion.
+- Right-click a **directory**: DSH's shared context menu offers **新建文件** (New file), **新建文件夹** (New folder), **重命名** (Rename), and **移到废纸篓** (Move to Trash); provide a single filename or folder name. Right-click a **regular file** for Rename or Move to Trash. The workspace root only offers creation and import actions; it cannot be renamed or moved to Trash. Renaming changes only the basename, not the parent folder, and refuses an existing destination. Confirm before moving a file or folder; a folder moves together with all its contents and can be restored from macOS Trash or Windows Recycle Bin. A failed move never falls back to permanent deletion.
 - Right-click a directory and choose **添加文件…** (Add files) to select one or multiple files; you may also drop files onto a folder row. After clicking a folder in the tree, Cmd+V (Ctrl+V on Windows) imports files only if the browser exposes them through the paste event. The **粘贴** (Paste) menu attempts to read clipboard images; copying files in Finder/Explorer is not reliably exposed by browsers. If no files are available, use Add files or drag-and-drop instead. Recursive folder imports are not supported.
-- With `dsh-file-to-chat`, these actions join the existing context menu. The actions also work without that plugin.
+- This plugin and `dsh-file-to-chat` both add actions to DSH 0.3's shared context menu; either can be installed alone.
 
 ## Example: folder context menu
 
@@ -20,11 +20,9 @@ Right-click a folder in the file tree to create a file or folder, or move it to 
 
 ## Install
 
-```sh
-dsh plugin --profile web add "/absolute/path/to/dsh-plugins/dsh-file-write"
-```
+Requires DeepSeek Harness desktop `0.3.0-rc.3` or a newer 0.3.x (`engines.dsh`). On the **Plugins** page choose **Add plugin** and pick this directory, or have an agent call `plugin_manager` with `install_bundle` and this directory's absolute path. The Host write service and browser editor apply with the profile reload.
 
-Restart the current DSH Web process and refresh the page to load both the Host write service and browser editor. Uninstall with `dsh plugin --profile web remove dsh-file-write`.
+Uninstall by disabling and removing the plugin on the **Plugins** page.
 
 ## Safety and limits
 
@@ -41,4 +39,4 @@ npm run build
 npm test
 ```
 
-`lib/index.js` implements Host mutations; `lib/client.js` registers the editor and new-file menu; `cordis.patch.yml` installs both in the Web profile.
+`lib/index.js` implements Host mutations; `lib/client.js` registers the editor and the file/directory context-menu contributions; `cordis.patch.yml` installs both in the profile.

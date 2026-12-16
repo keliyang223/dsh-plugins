@@ -3,8 +3,7 @@
 window.__ModuleLoader__.load({
   id: 'dsh-file-to-chat',
   factory(require) {
-    const { createElement: h, useEffect, useRef, useState } = require('react')
-    const { createPortal } = require('react-dom')
+    const { createElement: h, useEffect, useRef } = require('react')
     const module = { exports: {} }
     const markdownSources = new WeakMap()
     const MAX_SOURCE_LENGTH = 2 * 1024 * 1024
@@ -12,7 +11,7 @@ window.__ModuleLoader__.load({
 
     // Prefetch on opening/reloading a preview, NEVER during right-click. The
     // toolbar action slot is a list and does not replace the built-in renderer.
-    function MarkdownSourceCache({ absolutePath }) {
+    function MarkdownSourceCache({ absolutePath, sessionId }) {
       const ref = useRef(null)
       useEffect(() => {
         if (!/\.(?:md|markdown)$/iu.test(absolutePath || '')) return undefined
@@ -75,8 +74,9 @@ window.__ModuleLoader__.load({
           markdownSources.delete(preview)
         }
       }, [absolutePath])
-      return /\.(?:md|markdown)$/iu.test(absolutePath || '')
-        ? h('span', { ref, hidden: true, 'data-file-to-chat-source': '' }) : null
+      return h('span', {
+        ref, hidden: true, 'data-file-to-chat-source': '', 'data-session-id': sessionId || '',
+      })
     }
 
     // Insert a plain path (not an @file reference) into the conversation.
@@ -259,180 +259,55 @@ window.__ModuleLoader__.load({
       return lines ? ` 第 ${lines.start}${lines.end === lines.start ? '' : `–${lines.end}`} 行` : ''
     }
 
-    // Small line icons keep the shared menu consistent without loading icon
-    // fonts or depending on another plugin's runtime module.
-    const menuIcons = {
-      insert: 'M8 10h8m-8 4h5M5 20l3.5-3H17a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v10a3 3 0 0 0 1 3Z',
-      createFile: 'M6 3h8l4 4v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm8 0v5h4M11 12v6m-3-3h6',
-      createDirectory: 'M3 7V5a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v2M3 7h18l-1.5 12a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2L3 7Zm9 4v6m-3-3h6',
-      delete: 'M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v6m4-6v6',
-      rename: 'M4 20h4l11-11-4-4L4 16v4Zm9-13 4 4M4 20h16',
-      upload: 'M12 16V3m-4 4 4-4 4 4M4 17v3h16v-3',
-      paste: 'M8 4h2a2 2 0 0 1 4 0h2v3H8V4ZM6 7H5v14h14V7h-1',
+    // The insertion face is published by the conversation slot for each open
+    // Session. Keep every mounted face (several conversations can be mounted
+    // at once) and let an apply-lifetime menu contribution pick the right one.
+    const inputsBySession = new Map()
+
+    function inputActionsFor(sessionId) {
+      const entries = inputsBySession.get(sessionId)
+      return entries === undefined ? undefined : entries.keys().next().value
     }
-    function menuIcon(kind) {
-      const graphic = menuIcons[kind]
-      return graphic && h('svg', {
+
+    function retainInput(sessionId, actions) {
+      let entries = inputsBySession.get(sessionId)
+      if (entries === undefined) { entries = new Map(); inputsBySession.set(sessionId, entries) }
+      entries.set(actions, (entries.get(actions) ?? 0) + 1)
+      return () => {
+        const count = (entries.get(actions) ?? 0) - 1
+        if (count > 0) { entries.set(actions, count); return }
+        entries.delete(actions)
+        if (entries.size === 0 && inputsBySession.get(sessionId) === entries) inputsBySession.delete(sessionId)
+      }
+    }
+
+    function InputActionsBridge({ inputActions, sessionId }) {
+      useEffect(() => {
+        if (!inputActions || !sessionId) return undefined
+        return retainInput(sessionId, inputActions)
+      }, [inputActions, sessionId])
+      return null
+    }
+
+    function InsertPathIcon() {
+      return h('svg', {
         'aria-hidden': true, viewBox: '0 0 24 24', width: 16, height: 16,
         fill: 'none', stroke: 'currentColor', strokeWidth: 1.7,
         strokeLinecap: 'round', strokeLinejoin: 'round',
         style: { flex: '0 0 16px', color: 'var(--dsw-alias-label-secondary, #666)' },
-      }, h('path', { d: graphic }))
+      }, h('path', { d: 'M8 10h8m-8 4h5M5 20l3.5-3H17a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v10a3 3 0 0 0 1 3Z' }))
     }
 
-    // FilesBody has no per-row action slot in rc.1. Delegate contextmenu from
-    // a session-scoped invisible contribution, without replacing built-in views.
-    function FileTreeContextMenu({ inputActions }) {
-      const [menu, setMenu] = useState(null)
-
-      useEffect(() => {
-        function showMenu(event, target, mention, lines, label, items = [{
-          label: lines ? '加入选中行到对话框' : label,
-          icon: 'insert',
-          action: 'insert',
-          text: `${mention}${lineText(lines)} `,
-        }]) {
-          if (mention === undefined) return
-          event.preventDefault()
-          event.stopPropagation()
-          const rect = target.getBoundingClientRect()
-          const x = event.clientX || rect.left
-          const y = event.clientY || rect.bottom
-          setMenu({
-            label: lines ? '加入选中行到对话框' : label,
-            items,
-            span: inputActions.captureInsertion(),
-            x: Math.max(8, Math.min(x, window.innerWidth - 220)),
-            y: Math.max(8, Math.min(y, window.innerHeight - (items.length * 27 + 12))),
-          })
-        }
-
-        function previewForTarget(target) {
-          const direct = target?.closest?.('[data-textpreview-url]')
-          if (direct) return direct
-          const body = target?.closest?.('[data-textpreview-body]')
-          return body?.closest?.('[data-textpreview-url]') ?? body?.parentElement ?? null
-        }
-
-        function selectionIsInside(preview) {
-          const selection = window.getSelection?.()
-          const body = preview?.querySelector('[data-textpreview-body]')
-          if (!body || !selection || selection.isCollapsed || selection.rangeCount === 0) return false
-          const range = selection.getRangeAt(0)
-          return body.contains(range.startContainer) && body.contains(range.endContainer)
-        }
-
-        function onContextMenu(event) {
-          if (event.defaultPrevented) return
-          const row = event.target?.closest?.('li[data-files-entry][data-files-path]')
-          const kind = row?.getAttribute('data-files-entry')
-          const inTree = row?.closest('[data-files-state="tree"]')
-          if (inTree && (kind === 'file' || kind === 'directory')) {
-            const mention = pathForFile(row.getAttribute('data-files-path'), kind)
-            if (mention === undefined) return
-            const items = [{ label: '加入到对话框', icon: 'insert', action: 'insert', text: `${mention} ` }]
-            if (window.CustomEvent && document.dispatchEvent) {
-              document.dispatchEvent(new window.CustomEvent('dsh-file-tree-menu', { detail: { event, row, kind, items } }))
-            }
-            showMenu(event, row, mention, null, '加入到对话框', items)
-            return
-          }
-
-          const preview = previewForTarget(event.target)
-          if (!preview) return
-          const titleNode = preview.querySelector('[data-textpreview-path]')
-          const mention = pathForFile(titleNode?.getAttribute('title') || titleNode?.textContent?.trim())
-          if (mention === undefined) return
-          if (!selectionIsInside(preview)) return
-          event.preventDefault()
-          event.stopPropagation()
-          // Synchronous: no fetch or pending promise on right-click.
-          // Unready or ambiguous source gets a path without invented lines.
-          showMenu(event, preview, mention, selectedLines(preview), '加入到对话框')
-        }
-        document.addEventListener('contextmenu', onContextMenu, true)
-        return () => document.removeEventListener('contextmenu', onContextMenu, true)
-      }, [inputActions])
-
-      useEffect(() => {
-        if (menu === null) return
-        function onPointerDown(event) {
-          if (!event.target?.closest?.('[data-file-to-chat-menu]')) setMenu(null)
-        }
-        function onKeyDown(event) {
-          if (event.key === 'Escape') setMenu(null)
-        }
-        function onScroll() { setMenu(null) }
-        document.addEventListener('pointerdown', onPointerDown, true)
-        document.addEventListener('keydown', onKeyDown, true)
-        window.addEventListener('scroll', onScroll, true)
-        return () => {
-          document.removeEventListener('pointerdown', onPointerDown, true)
-          document.removeEventListener('keydown', onKeyDown, true)
-          window.removeEventListener('scroll', onScroll, true)
-        }
-      }, [menu])
-
-      if (menu === null) return null
-      return createPortal(h('div', {
-        role: 'menu',
-        'aria-label': menu.label,
-        'data-file-to-chat-menu': '',
-        style: {
-          position: 'fixed',
-          top: menu.y,
-          left: menu.x,
-          zIndex: 2147483647,
-          padding: 3,
-          minWidth: 148,
-          background: 'var(--dsw-alias-bg-layer-2, #fff)',
-          color: 'var(--dsw-alias-label-primary, #222)',
-          border: '1px solid var(--dsw-alias-border-l1, #ddd)',
-          borderRadius: 6,
-          boxShadow: '0 4px 12px rgba(0, 0, 0, .14)',
-          fontSize: 12,
-          lineHeight: '16px',
-        },
-      }, ...menu.items.map((item, index) => h('button', {
-        type: 'button',
-        role: 'menuitem',
-        autoFocus: index === 0,
-        'data-file-to-chat-menu-item': '',
-        onMouseDown(event) { event.preventDefault() },
-        async onClick() {
-          if (typeof item.onClick === 'function') await item.onClick()
-          else inputActions.insertText(item.text, menu.span)
-          setMenu(null)
-        },
-        onMouseEnter(event) {
-          event.currentTarget.style.background = 'var(--dsw-alias-interactive-bg-hover, #eee)'
-        },
-        onMouseLeave(event) { event.currentTarget.style.background = 'transparent' },
-        style: {
-          boxSizing: 'border-box',
-          display: 'flex',
-          alignItems: 'center',
-          gap: 8,
-          width: '100%',
-          padding: '5px 8px',
-          textAlign: 'left',
-          background: 'transparent',
-          color: 'inherit',
-          border: 0,
-          borderRadius: 4,
-          cursor: 'pointer',
-          font: 'inherit',
-        },
-      }, menuIcon(item.icon), h('span', null, item.label)))), document.body)
-    }
-
-    module.exports.inject = ['slots']
+    module.exports.inject = ['slots', 'contextMenus']
     module.exports.apply = function apply(ctx) {
       ctx.slots.inject('conversation.input.dock', () =>
         ctx.slots.register({
           name: 'conversation.input.dock',
-          id: 'dsh-file-to-chat-context-menu',
-        }, FileTreeContextMenu),
+          id: 'dsh-file-to-chat-input-bridge',
+        }, InputActionsBridge),
+      )
+      ctx.slots.inject('contextMenu.icon', () =>
+        ctx.slots.register({ name: 'contextMenu.icon', key: 'file-to-chat.insert' }, InsertPathIcon),
       )
       ctx.slots.inject('sidebar.right.tab.document.actions', () =>
         ctx.slots.register({
@@ -440,6 +315,104 @@ window.__ModuleLoader__.load({
           id: 'dsh-file-to-chat-source-cache',
         }, MarkdownSourceCache),
       )
+
+      // The shared file/directory menu is registered for the plugin lifetime.
+      // Resolving per target Session avoids duplicate contribution ids when
+      // several conversations are mounted at once.
+      function actionsFor(target, kind) {
+        if (target === null || typeof target !== 'object') return []
+        const mention = pathForFile(target.path, kind)
+        if (mention === undefined) return []
+        const line = kind === 'file' && Number.isSafeInteger(target.line) && target.line > 0
+          ? target.line : null
+        const suffix = line === null ? '' : ` 第 ${line} 行`
+        const available = inputActionsFor(target.sessionId) !== undefined
+        return [{
+          id: 'insertPath',
+          label: `插入路径到对话框${suffix}`,
+          icon: { key: 'file-to-chat.insert' },
+          separatorBefore: true,
+          disabled: !available,
+          failureLabel: '无法插入到对话框草稿，请重新聚焦输入框后重试',
+          run: () => {
+            const current = inputActionsFor(target.sessionId)
+            if (current === undefined || !current.insertText(`${mention}${suffix} `, current.captureInsertion())) {
+              throw new Error('无法插入到对话框')
+            }
+          },
+        }]
+      }
+
+      // The preview body has no shared trigger. Give a text selection its own
+      // target family so that menu contains only the selected-lines action,
+      // while the shared file menu stays untouched.
+      function selectionActions(value) {
+        if (value === null || typeof value !== 'object') return []
+        const mention = pathForFile(value.path)
+        if (mention === undefined) return []
+        const suffix = value.lines ? lineText(value.lines) : ''
+        const label = value.lines ? '加入选中行到对话框' : '插入路径到对话框'
+        const available = inputActionsFor(value.sessionId) !== undefined
+        return [{
+          id: 'insertSelection',
+          label,
+          icon: { key: 'file-to-chat.insert' },
+          disabled: !available,
+          failureLabel: '无法插入到对话框草稿，请重新聚焦输入框后重试',
+          run: () => {
+            const current = inputActionsFor(value.sessionId)
+            if (current === undefined || !current.insertText(`${mention}${suffix} `, current.captureInsertion())) {
+              throw new Error('无法插入到对话框')
+            }
+          },
+        }]
+      }
+
+      ctx.effect(() => ctx.contextMenus.register({
+        id: 'file-to-chat.file', target: 'file', order: 350,
+        resolve: (target) => actionsFor(target, 'file'),
+      }), 'file-to-chat: file menu')
+      ctx.effect(() => ctx.contextMenus.register({
+        id: 'file-to-chat.directory', target: 'directory', order: 350,
+        resolve: (target) => actionsFor(target, 'directory'),
+      }), 'file-to-chat: directory menu')
+      ctx.effect(() => ctx.contextMenus.register({
+        id: 'file-to-chat.selection', target: 'fileToChatSelection', order: 0, resolve: selectionActions,
+      }), 'file-to-chat: selection menu')
+
+      // The shared trigger does not fire inside preview documents. Open the same
+      // file menu for a text selection there. Only the body is ours: the path
+      // header, links, and other nested triggers keep their own menus.
+      ctx.effect(() => {
+        function onContextMenu(event) {
+          if (event.defaultPrevented) return
+          const target = event.target
+          const body = target?.closest?.('[data-textpreview-body]')
+          if (!body) return
+          if (target.closest?.('a[href], button, input, textarea, select, [role="button"], [contenteditable="true"]')) return
+          const preview = body.closest?.('[data-textpreview-url]')
+          if (!preview) return
+          const selection = window.getSelection?.()
+          if (!selection || selection.isCollapsed || selection.rangeCount === 0) return
+          const range = selection.getRangeAt(0)
+          if (!body.contains(range.startContainer) || !body.contains(range.endContainer)) return
+          const titleNode = preview.querySelector('[data-textpreview-path]')
+          const path = titleNode?.getAttribute('title') || titleNode?.textContent?.trim()
+          if (pathForFile(path) === undefined) return
+          const sessionId = preview.querySelector('[data-file-to-chat-source]')?.getAttribute('data-session-id')
+          if (!sessionId) return
+          event.preventDefault()
+          event.stopPropagation()
+          // Synchronous: no fetch or pending promise on right-click.
+          // Unready or ambiguous source gets a path without invented lines.
+          ctx.contextMenus.open({
+            kind: 'fileToChatSelection',
+            value: { sessionId, path, lines: selectedLines(preview) },
+          }, { x: event.clientX, y: event.clientY })
+        }
+        document.addEventListener('contextmenu', onContextMenu, true)
+        return () => document.removeEventListener('contextmenu', onContextMenu, true)
+      }, 'file-to-chat: preview selection menu')
     }
     return module.exports
   },

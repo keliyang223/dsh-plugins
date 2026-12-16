@@ -1,0 +1,12 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="file-write-accent" x1="8" y1="6" x2="30" y2="31" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7AD7C2" />
+      <stop offset="1" stop-color="#3E9B93" />
+    </linearGradient>
+  </defs>
+  <path d="M8.5 5.5h11l5 5v16a2 2 0 0 1-2 2h-14a2 2 0 0 1-2-2V7.5a2 2 0 0 1 2-2Z" stroke="url(#file-write-accent)" stroke-width="2.4" stroke-linejoin="round" />
+  <path d="M19.5 5.5v5h5" stroke="url(#file-write-accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M12 15h6M12 20h4" stroke="url(#file-write-accent)" stroke-width="2.2" stroke-linecap="round" />
+  <path d="m25.6 15.7 2.6 2.6-8.6 8.6-3.6.9.9-3.6 8.7-8.5Z" fill="url(#file-write-accent)" fill-opacity="0.2" stroke="url(#file-write-accent)" stroke-width="2" stroke-linejoin="round" />
+</svg>

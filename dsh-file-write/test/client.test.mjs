@@ -6,10 +6,12 @@ import { runInNewContext } from 'node:vm'
 
 const source = readFileSync(join(import.meta.dirname, '../lib/client.js'), 'utf8')
 
-function loadClient({ workspaceFiles, call = async () => ({ ok: true, value: { absolutePath: '/work/a.md', version: 'v2' } }) } = {}) {
+function loadClient({ workspaceFiles, sessions: sessionsOption, call = async () => ({ ok: true, value: { absolutePath: '/work/a.md', version: 'v2' } }) } = {}) {
   const slots = new Map()
   const slotMetadata = new Map()
   const listeners = new Map()
+  const contextMenuContributions = []
+  const openedMenus = []
   const registrations = []
   const requests = []
   const timers = new Map()
@@ -67,6 +69,20 @@ function loadClient({ workspaceFiles, call = async () => ({ ok: true, value: { a
     connection: { rpc: { call(...args) { requests.push(args); return call(...args) } } },
     remote: { workspaceFiles },
     effect: fn => fn(),
+    sessions: sessionsOption ?? {
+      binding: () => undefined,
+      list: { getSnapshot: () => ({ byId: {}, projectionsBySession: {} }) },
+    },
+    contextMenus: {
+      register(contribution) {
+        contextMenuContributions.push(contribution)
+        return () => {
+          const index = contextMenuContributions.indexOf(contribution)
+          if (index >= 0) contextMenuContributions.splice(index, 1)
+        }
+      },
+      open(target, point) { openedMenus.push({ target, point }) },
+    },
     slots: {
       inject(_name, fn) { fn() },
       register(meta, render) { slots.set(meta.name, render); slotMetadata.set(meta.name, meta); return () => {} },
@@ -87,8 +103,15 @@ function loadClient({ workspaceFiles, call = async () => ({ ok: true, value: { a
     return { value, effects: [...effects] }
   }
   return { slots, slotMetadata, registrations, requests, document, window, previewBody,
+    contextMenuContributions, openedMenus,
     flushTimers() { const callbacks = [...timers.values()]; timers.clear(); callbacks.forEach(fn => fn()) },
     get timers() { return timers.size }, get reloads() { return reloads }, renderComponent }
+}
+
+function contributionActions(client, kind, path) {
+  const contribution = client.contextMenuContributions.find(item => item.id === `dsh-file-write.${kind}`)
+  assert.ok(contribution, `${kind} context menu contribution`)
+  return contribution.resolve({ sessionId: 's1', path }, new AbortController().signal)
 }
 
 function all(node, predicate, out = []) {
@@ -305,17 +328,14 @@ test('incomplete byte reads never expose a saveable blank editor', async () => {
   assert.match(all(view, is('span', 'data-file-write-status'))[0].children[0], /不完整/)
 })
 
-test('bridges new-file menu item and calls exclusive create with chosen name', async () => {
+test('creates a file from the shared directory menu with the chosen name', async () => {
   const client = loadClient()
   const wrapped = client.slots.get('conversation.input.dock')({ session: { sessionId: 's1' } })
   let view = client.renderComponent(wrapped.type, wrapped.props)
-  view.effects[1]() // Register menu bridge and fallback.
-  const event = directoryEvent('/work/docs')
-  const items = [{ label: '加入到对话框' }]
-  client.document.dispatchEvent({ type: 'dsh-file-tree-menu', detail: { event, items } })
-  assert.deepEqual(items.map(item => item.label), ['加入到对话框', '新建文件', '新建文件夹', '添加文件…', '粘贴', '重命名', '移到废纸篓'])
-  assert.deepEqual(items.slice(1).map(item => item.icon), ['createFile', 'createDirectory', 'upload', 'paste', 'rename', 'delete'])
-  items[1].onClick()
+  view.effects[1]()
+  const actions = contributionActions(client, 'directory', '/work/docs')
+  assert.equal(actions.map(item => item.label).join(','), ['新建文件', '新建文件夹', '添加文件…', '粘贴', '重命名', '移到废纸篓'].join(','))
+  actions.find(item => item.id === 'newFile').run()
   view = client.renderComponent(wrapped.type, wrapped.props)
   const input = all(view.value, is('input', 'data-file-write-name'))[0]
   input.props.onChange({ target: { value: 'a.md' } })
@@ -334,19 +354,16 @@ test('bridges new-file menu item and calls exclusive create with chosen name', a
   assert.equal(client.requests[0][2].args.text, '')
 })
 
-test('renames a file through the shared tree menu without changing its contents', async () => {
+test('renames a file through the shared file menu without changing its contents', async () => {
   const client = loadClient({ call: async () => ({ ok: true, value: {
     absolutePath: '/work/new.md', previousPath: '/work/a.md', kind: 'file',
   } }) })
   const wrapped = client.slots.get('conversation.input.dock')({ session: { id: 's1' } })
   const view = client.renderComponent(wrapped.type, wrapped.props)
   view.effects[1]()
-  const items = []
-  client.document.dispatchEvent({ type: 'dsh-file-tree-menu', detail: {
-    event: directoryEvent('/work/a.md', 'file'), items,
-  } })
-  assert.deepEqual(items.map(item => item.label), ['重命名', '移到废纸篓'])
-  items[0].onClick()
+  const actions = contributionActions(client, 'file', '/work/a.md')
+  assert.equal(actions.map(item => item.label).join(','), ['重命名', '移到废纸篓'].join(','))
+  actions[0].run()
   let dialog = all(client.renderComponent(wrapped.type, wrapped.props).value, is('form'))
     .find(node => node.props['aria-label'] === '重命名')
   assert.equal(all(dialog, is('input', 'data-file-write-rename-name'))[0].props.value, 'a.md')
@@ -367,9 +384,8 @@ test('directory menu creates a child folder through the dedicated endpoint', asy
   const wrapped = client.slots.get('conversation.input.dock')({ session: { id: 's1' } })
   let view = client.renderComponent(wrapped.type, wrapped.props)
   view.effects[1]()
-  const items = []
-  client.document.dispatchEvent({ type: 'dsh-file-tree-menu', detail: { event: directoryEvent('/work/docs'), items } })
-  items.find(item => item.label === '新建文件夹').onClick()
+  const actions = contributionActions(client, 'directory', '/work/docs')
+  actions.find(item => item.label === '新建文件夹').run()
   view = client.renderComponent(wrapped.type, wrapped.props)
   const form = all(view.value, is('form')).find(node => node.props['aria-label'] === '新建文件夹')
   assert.ok(form)
@@ -391,14 +407,13 @@ test('selected directory accepts multiple binary files from picker without overw
   const wrapped = client.slots.get('conversation.input.dock')({ session: { id: 's1' } })
   let view = client.renderComponent(wrapped.type, wrapped.props)
   view.effects[1]()
-  const items = []
-  client.document.dispatchEvent({ type: 'dsh-file-tree-menu', detail: { event: directoryEvent('/work/docs'), items } })
+  const actions = contributionActions(client, 'directory', '/work/docs')
   let pickerClicked = false
   // Simulate the ref assigned by React for the hidden multiple-file input.
   const input = all(view.value, is('input', 'data-file-write-file-input'))[0]
   assert.equal(input.props.multiple, true)
   input.props.ref.current = { value: 'old', click() { pickerClicked = true } }
-  items.find(item => item.label === '添加文件…').onClick()
+  actions.find(item => item.label === '添加文件…').run()
   assert.equal(pickerClicked, true)
   const fake = (name, text) => ({ name, size: text.length, slice(start, end) {
     return { arrayBuffer: async () => new TextEncoder().encode(text.slice(start, end)).buffer }
@@ -463,12 +478,10 @@ test('ordinary file right-click offers move to Trash and confirms before request
   const wrapped = client.slots.get('conversation.input.dock')({ session: { id: 's1' } })
   let view = client.renderComponent(wrapped.type, wrapped.props)
   view.effects[1]()
-  const event = directoryEvent('/work/a.md', 'file')
-  const items = [{ label: '加入到对话框' }]
-  client.document.dispatchEvent({ type: 'dsh-file-tree-menu', detail: { event, items } })
-  assert.deepEqual(items.map(item => item.label), ['加入到对话框', '重命名', '移到废纸篓'])
+  const actions = contributionActions(client, 'file', '/work/a.md')
+  assert.equal(actions.map(item => item.label).join(','), ['重命名', '移到废纸篓'].join(','))
   assert.equal(client.requests.length, 0)
-  items[2].onClick()
+  actions[1].run()
   view = client.renderComponent(wrapped.type, wrapped.props)
   assert.equal(client.requests.length, 0)
   const dialog = all(view.value, is('form')).find(node => node.props['aria-label'] === '确认移到废纸篓')
@@ -495,12 +508,9 @@ test('Windows Host labels the shared menu and confirmation as Recycle Bin', asyn
   await new Promise(resolve => setImmediate(resolve))
   view = client.renderComponent(wrapped.type, wrapped.props)
   view.effects[1]()
-  const items = []
-  client.document.dispatchEvent({ type: 'dsh-file-tree-menu', detail: {
-    event: directoryEvent('/work/a.md', 'file'), items,
-  } })
-  assert.deepEqual(items.map(item => item.label), ['重命名', '移到回收站'])
-  items[1].onClick()
+  const actions = contributionActions(client, 'file', '/work/a.md')
+  assert.equal(actions.map(item => item.label).join(','), ['重命名', '移到回收站'].join(','))
+  actions[1].run()
   const dialog = all(client.renderComponent(wrapped.type, wrapped.props).value, is('form'))
     .find(node => node.props['aria-label'] === '确认移到回收站')
   assert.ok(dialog)
@@ -513,14 +523,28 @@ test('moving a directory to Trash keeps its contents recoverable', async () => {
   const wrapped = client.slots.get('conversation.input.dock')({ session: { id: 's1' } })
   const view = client.renderComponent(wrapped.type, wrapped.props)
   view.effects[1]()
-  const items = []
-  client.document.dispatchEvent({ type: 'dsh-file-tree-menu', detail: {
-    event: directoryEvent('/work/sub'), items,
-  } })
-  assert.deepEqual(items.map(item => item.label), ['新建文件', '新建文件夹', '添加文件…', '粘贴', '重命名', '移到废纸篓'])
-  items[5].onClick()
+  const actions = contributionActions(client, 'directory', '/work/sub')
+  assert.equal(actions.map(item => item.label).join(','), ['新建文件', '新建文件夹', '添加文件…', '粘贴', '重命名', '移到废纸篓'].join(','))
+  actions[5].run()
   const dialog = all(client.renderComponent(wrapped.type, wrapped.props).value, is('form'))
     .find(node => node.props['aria-label'] === '确认移到废纸篓')
   assert.match(all(dialog, is('span'))[0].children[0], /目录及其中所有内容将一起移入系统废纸篓.*可从中恢复/)
   assert.equal(client.requests.length, 0)
+})
+
+test('workspace-root directory targets omit rename and trash', () => {
+  const fold = value => ({ getSnapshot: () => value })
+  const client = loadClient({
+    sessions: {
+      binding: () => ({ session: { projections: { faceOf: () => fold('/work') } } }),
+      list: fold({ byId: {}, projectionsBySession: {} }),
+    },
+  })
+  const wrapped = client.slots.get('conversation.input.dock')({ session: { id: 's1' } })
+  const view = client.renderComponent(wrapped.type, wrapped.props)
+  view.effects[1]()
+  assert.equal(contributionActions(client, 'directory', '/work').map(item => item.label).join(','),
+    '新建文件,新建文件夹,添加文件…,粘贴')
+  assert.equal(contributionActions(client, 'directory', '/work/docs').map(item => item.label).join(','),
+    '新建文件,新建文件夹,添加文件…,粘贴,重命名,移到废纸篓')
 })

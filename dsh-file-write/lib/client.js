@@ -26,29 +26,6 @@ window.__ModuleLoader__.load({
       ...buttonStyle, border: '1px solid #c83232', background: '#c83232', color: '#fff',
       fontWeight: 600,
     }
-    const menuButtonStyle = {
-      boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: 8,
-      width: '100%', padding: '5px 8px', textAlign: 'left',
-      background: 'transparent', color: 'inherit', border: 0, borderRadius: 4,
-      cursor: 'pointer', font: 'inherit',
-    }
-    function menuIcon(kind) {
-      const path = {
-        createFile: 'M6 3h8l4 4v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm8 0v5h4M11 12v6m-3-3h6',
-        createDirectory: 'M3 7V5a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v2M3 7h18l-1.5 12a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2L3 7Zm9 4v6m-3-3h6',
-        delete: 'M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v6m4-6v6',
-        rename: 'M4 20h4l11-11-4-4L4 16v4Zm9-13 4 4M4 20h16',
-        upload: 'M12 16V3m-4 4 4-4 4 4M4 17v3h16v-3',
-        paste: 'M8 4h2a2 2 0 0 1 4 0h2v3H8V4ZM6 7H5v14h14V7h-1',
-      }[kind]
-      return h('svg', {
-        'aria-hidden': true, viewBox: '0 0 24 24', width: 16, height: 16,
-        fill: 'none', stroke: 'currentColor', strokeWidth: 1.7,
-        strokeLinecap: 'round', strokeLinejoin: 'round',
-        style: { flex: '0 0 16px', color: 'var(--dsw-alias-label-secondary, #666)' },
-      }, h('path', { d: path }))
-    }
-
     function failureMessage(error) {
       const code = error?.code
       if (code && /conflict|version|changed|stale/u.test(code)) return '文件已在别处更改。保留了你的草稿；请复制草稿、重新加载文件后再合并。'
@@ -60,6 +37,33 @@ window.__ModuleLoader__.load({
     function valueOf(result) {
       if (result?.ok === false) throw result.error || new Error('操作失败')
       return result?.ok === true ? result.value : result
+    }
+    // Per-session dialog controllers published by the mounted conversation
+    // dock. Menu contributions resolve the controller of the captured Session,
+    // so several open conversations never register the same menu twice.
+    const dialogControllers = new Map()
+    function controllerFor(sessionId) {
+      const set = dialogControllers.get(sessionId)
+      return set === undefined ? undefined : set.values().next().value
+    }
+    function sessionDirectory(sessions, sessionId) {
+      try {
+        const live = sessions?.binding?.(sessionId)?.session?.projections?.faceOf?.('workingDirectory')?.getSnapshot?.()
+        if (typeof live === 'string' && live) return live
+        const state = sessions?.list?.getSnapshot?.()
+        const projected = state?.projectionsBySession?.[sessionId]?.values?.workingDirectory
+        if (typeof projected === 'string' && projected) return projected
+        const row = state?.byId?.[sessionId]
+        const fallback = row?.projectionValues?.workingDirectory
+        if (typeof fallback === 'string' && fallback) return fallback
+        if (typeof row?.cwd === 'string') return row.cwd
+      } catch { /* Unknown root: keep the menu usable. */ }
+      return undefined
+    }
+    function isWorkspaceRoot(sessions, sessionId, path) {
+      const directory = sessionDirectory(sessions, sessionId)
+      if (typeof path !== 'string' || directory === undefined) return false
+      return path.replace(/[\\/]+$/u, '') === directory.replace(/[\\/]+$/u, '')
     }
     function Editor({ resourceAddress, content, useResource, useTabInfo, fileWrite, workspaceFiles }) {
       const contentValue = content || { kind: 'text', text: '', pages: [], eof: true }
@@ -234,7 +238,6 @@ window.__ModuleLoader__.load({
     }
     function FileTreeCreate({ session, fileWrite }) {
       const sessionId = session?.id || session?.sessionId || session?.header?.id || session?.session?.id || session?.session?.sessionId || session?.session?.header?.id
-      const [menu, setMenu] = useState(null)
       const [dialog, setDialog] = useState(null)
       const [deleting, setDeleting] = useState(null)
       const [renaming, setRenaming] = useState(null)
@@ -244,7 +247,6 @@ window.__ModuleLoader__.load({
       const [name, setName] = useState('')
       const [error, setError] = useState('')
       const [pending, setPending] = useState(false)
-      const bridgeSeen = useRef(new WeakSet())
       const abortRef = useRef(null)
       const inputRef = useRef(null)
       const selectedDirectory = useRef(null)
@@ -254,7 +256,6 @@ window.__ModuleLoader__.load({
       useEffect(() => () => { mounted.current = false; abortRef.current?.abort() }, [])
       function chooseFiles(directory) {
         selectedDirectory.current = directory
-        setMenu(null)
         if (transferRef.current?.busy) return
         if (inputRef.current) { inputRef.current.value = ''; inputRef.current.click() }
       }
@@ -313,7 +314,6 @@ window.__ModuleLoader__.load({
       }
       function pasteInto(directory) {
         selectedDirectory.current = directory
-        setMenu(null)
         if (typeof navigator === 'undefined' || !navigator.clipboard?.read) {
           setTransfer({ directory, busy: false, message: '浏览器不支持读取文件剪贴板。请按 Cmd/Ctrl+V，或使用“添加文件”。', failures: [] })
           return
@@ -332,55 +332,42 @@ window.__ModuleLoader__.load({
           message: `无法读取剪贴板：${failureMessage(failure)}。请按 Cmd/Ctrl+V 或使用“添加文件”。`, failures: [] }))
       }
       function openCreate(directory, kind = 'file') {
-        setMenu(null)
         setDialog({ directory, kind })
         setName('')
         setError('')
       }
       function openDelete(target) {
-        setMenu(null)
         setDeleting(target)
         setError('')
       }
       function openRename(target) {
-        setMenu(null)
         setRenaming(target)
         setName(target.path.replace(/[\\/]+$/u, '').split(/[\\/]/u).at(-1) || '')
         setError('')
       }
+      // Publish this conversation's dialog controller. The shared-menu
+      // contributions registered once in apply() look the controller up by
+      // the target Session.
+      const menuHandlers = useRef(null)
+      menuHandlers.current = { openCreate, chooseFiles, pasteInto, openRename, openDelete, trashAction }
       useEffect(() => {
-        function onBridge(e) {
-          const detail = e.detail
-          const target = detail?.event && treeTarget(detail.event)
-          if (!target || !Array.isArray(detail.items)) return
-          bridgeSeen.current.add(detail.event)
-          if (target.kind === 'directory') {
-            detail.items.push({ label: '新建文件', icon: 'createFile', onClick: () => openCreate(target.path) })
-            detail.items.push({ label: '新建文件夹', icon: 'createDirectory', onClick: () => openCreate(target.path, 'directory') })
-            detail.items.push({ label: '添加文件…', icon: 'upload', onClick: () => chooseFiles(target.path) })
-            detail.items.push({ label: '粘贴', icon: 'paste', onClick: () => pasteInto(target.path) })
-          }
-          if (target.kind === 'directory' || target.kind === 'file') {
-            detail.items.push({ label: '重命名', icon: 'rename', onClick: () => openRename(target) })
-            detail.items.push({ label: trashAction, icon: 'delete', onClick: () => openDelete(target) })
-          }
+        if (!sessionId) return undefined
+        const controller = {
+          openCreate: (directory, kind) => menuHandlers.current.openCreate(directory, kind),
+          chooseFiles: directory => menuHandlers.current.chooseFiles(directory),
+          pasteInto: directory => menuHandlers.current.pasteInto(directory),
+          openRename: target => menuHandlers.current.openRename(target),
+          openDelete: target => menuHandlers.current.openDelete(target),
+          trashAction: () => menuHandlers.current.trashAction,
         }
-        function onContextMenu(event) {
-          const target = treeTarget(event)
-          if (!target || target.kind === 'root' || bridgeSeen.current.has(event) || event.defaultPrevented) return
-          // The other plugin intercepts during capture and stops propagation;
-          // bubble only runs when no other menu handled this tree event.
-          event.preventDefault()
-          setMenu({ target, x: Math.max(8, Math.min(event.clientX, window.innerWidth - 170)),
-            y: Math.max(8, Math.min(event.clientY, window.innerHeight - (target.kind === 'directory' ? 225 : 115))) })
-        }
-        document.addEventListener('dsh-file-tree-menu', onBridge)
-        document.addEventListener('contextmenu', onContextMenu)
+        let set = dialogControllers.get(sessionId)
+        if (set === undefined) { set = new Set(); dialogControllers.set(sessionId, set) }
+        set.add(controller)
         return () => {
-          document.removeEventListener('dsh-file-tree-menu', onBridge)
-          document.removeEventListener('contextmenu', onContextMenu)
+          set.delete(controller)
+          if (set.size === 0 && dialogControllers.get(sessionId) === set) dialogControllers.delete(sessionId)
         }
-      }, [trashAction])
+      }, [sessionId])
       useEffect(() => {
         function select(event) {
           const target = treeTarget(event)
@@ -435,17 +422,6 @@ window.__ModuleLoader__.load({
         }).catch(() => { /* Keep the fallback if the Host is not yet updated. */ })
         return () => controller.abort()
       }, [sessionId, fileWrite])
-      useEffect(() => {
-        if (!menu) return
-        const dismiss = (event) => { if (!event.target?.closest?.('[data-file-write-menu]')) setMenu(null) }
-        const escape = (event) => { if (event.key === 'Escape') setMenu(null) }
-        document.addEventListener('pointerdown', dismiss, true)
-        document.addEventListener('keydown', escape, true)
-        return () => {
-          document.removeEventListener('pointerdown', dismiss, true)
-          document.removeEventListener('keydown', escape, true)
-        }
-      }, [menu])
       async function create(event) {
         event.preventDefault()
         if (pending) return
@@ -526,30 +502,6 @@ window.__ModuleLoader__.load({
       return h('span', { 'data-file-write-tree-contribution': '', style: { display: 'none' } },
         h('input', { type: 'file', multiple: true, ref: inputRef, 'data-file-write-file-input': '',
           onChange(event) { const files = Array.from(event.target.files || []); if (files.length) void importFiles(selectedDirectory.current, files) } }),
-        menu && createPortal(h('div', {
-          role: 'menu', 'aria-label': '文件操作', 'data-file-write-menu': '',
-          style: { position: 'fixed', zIndex: 2147483647, top: menu.y, left: menu.x,
-            minWidth: 148, padding: 4, fontSize: 12, lineHeight: '16px',
-            background: 'var(--dsw-alias-bg-layer-2, #fff)', color: 'var(--dsw-alias-label-primary, #222)',
-            border: '1px solid var(--dsw-alias-border-l1, #ddd)', borderRadius: 6, boxShadow: '0 4px 12px #0003' },
-        }, menu.target.kind === 'directory' && h('button', {
-          type: 'button', role: 'menuitem', autoFocus: true, style: menuButtonStyle,
-          onClick: () => openCreate(menu.target.path) }, menuIcon('createFile'), h('span', null, '新建文件')),
-        menu.target.kind === 'directory' && h('button', {
-          type: 'button', role: 'menuitem', style: menuButtonStyle,
-          onClick: () => openCreate(menu.target.path, 'directory') }, menuIcon('createDirectory'), h('span', null, '新建文件夹')),
-        menu.target.kind === 'directory' && h('button', {
-          type: 'button', role: 'menuitem', style: menuButtonStyle,
-          onClick: () => chooseFiles(menu.target.path) }, menuIcon('upload'), h('span', null, '添加文件…')),
-        menu.target.kind === 'directory' && h('button', {
-          type: 'button', role: 'menuitem', style: menuButtonStyle,
-          onClick: () => pasteInto(menu.target.path) }, menuIcon('paste'), h('span', null, '粘贴')),
-        (menu.target.kind === 'directory' || menu.target.kind === 'file') && h('button', {
-          type: 'button', role: 'menuitem', autoFocus: menu.target.kind === 'file', style: menuButtonStyle,
-          onClick: () => openRename(menu.target) }, menuIcon('rename'), h('span', null, '重命名')),
-        (menu.target.kind === 'directory' || menu.target.kind === 'file') && h('button', {
-          type: 'button', role: 'menuitem', style: menuButtonStyle,
-          onClick: () => openDelete(menu.target) }, menuIcon('delete'), h('span', null, trashAction))), document.body),
         dialog !== null && createPortal(h('div', {
           role: 'presentation', 'data-file-write-dialog': '',
           style: { position: 'fixed', inset: 0, zIndex: 2147483647, background: '#0008', display: 'grid', placeItems: 'center' },
@@ -612,7 +564,7 @@ window.__ModuleLoader__.load({
             'data-file-write-delete': '' }, pending ? '移动中…' : trashAction)))), document.body))
     }
 
-    module.exports.inject = ['slots', 'documentPreviews', 'connection', 'remote', 'remote.workspaceFiles']
+    module.exports.inject = ['slots', 'documentPreviews', 'connection', 'remote', 'remote.workspaceFiles', 'contextMenus', 'sessions']
     module.exports.apply = function apply(ctx) {
       const id = EDITOR_ID
       // This plugin's Host endpoints are not part of the generated Remote table.
@@ -655,6 +607,43 @@ window.__ModuleLoader__.load({
           return ctx.connection.rpc.call('/api', 'fileWrite/cancelUpload', { args: { sessionId, token } })
         },
       }
+      // DSH 0.3.0's shared menu owns file and directory rows. Register once for
+      // the plugin lifetime; each resolve picks the dialog controller of the
+      // captured Session.
+      function directoryActions(target) {
+        const controller = controllerFor(target.sessionId)
+        if (controller === undefined) return []
+        const root = isWorkspaceRoot(ctx.sessions, target.sessionId, target.path)
+        const actions = [
+          { id: 'newFile', label: '新建文件', separatorBefore: true, run: () => controller.openCreate(target.path) },
+          { id: 'newDirectory', label: '新建文件夹', run: () => controller.openCreate(target.path, 'directory') },
+          { id: 'uploadFiles', label: '添加文件…', run: () => controller.chooseFiles(target.path) },
+          { id: 'pasteFiles', label: '粘贴', run: () => controller.pasteInto(target.path) },
+        ]
+        if (!root) {
+          actions.push({ id: 'rename', label: '重命名',
+            run: () => controller.openRename({ path: target.path, kind: 'directory' }) })
+          actions.push({ id: 'trash', label: controller.trashAction(), danger: true, separatorBefore: true,
+            run: () => controller.openDelete({ path: target.path, kind: 'directory' }) })
+        }
+        return actions
+      }
+      function fileActions(target) {
+        const controller = controllerFor(target.sessionId)
+        if (controller === undefined) return []
+        return [
+          { id: 'rename', label: '重命名', separatorBefore: true,
+            run: () => controller.openRename({ path: target.path, kind: 'file' }) },
+          { id: 'trash', label: controller.trashAction(), danger: true, separatorBefore: true,
+            run: () => controller.openDelete({ path: target.path, kind: 'file' }) },
+        ]
+      }
+      ctx.effect(() => ctx.contextMenus.register({
+        id: 'dsh-file-write.directory', target: 'directory', order: 900, resolve: directoryActions,
+      }), 'dsh-file-write: directory menu')
+      ctx.effect(() => ctx.contextMenus.register({
+        id: 'dsh-file-write.file', target: 'file', order: 900, resolve: fileActions,
+      }), 'dsh-file-write: file menu')
       ctx.effect(() => ctx.documentPreviews.register({
         id, extensions: ['md', 'markdown', 'txt', 'text', 'log', 'json', 'jsonc', 'yaml', 'yml',
           'xml', 'css', 'scss', 'js', 'jsx', 'ts', 'tsx', 'py', 'sh', 'html', 'htm', 'svg', 'toml', 'ini', 'env'],

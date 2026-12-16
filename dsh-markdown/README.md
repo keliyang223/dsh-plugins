@@ -20,11 +20,9 @@ Open a Markdown preview and click `目录` to show the current document's headin
 
 ## Installation
 
-```sh
-dsh plugin --profile web add "$(pwd)"
-```
+Requires DeepSeek Harness desktop `0.3.0-rc.3` or a newer 0.3.x (`engines.dsh`). On the **Plugins** page choose **Add plugin** and pick this directory, or have an agent call `plugin_manager` with `install_bundle` and this directory's absolute path.
 
-Restart DSH Web and refresh the page if the plugin is not loaded automatically.
+Disable and remove the plugin on the **Plugins** page to uninstall it.
 
 ## Development
 
