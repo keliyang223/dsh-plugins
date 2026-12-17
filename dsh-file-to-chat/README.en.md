@@ -51,7 +51,7 @@ Example:
 ## Line numbers and supported content
 
 - A selection must be wholly contained in the body of one file preview.
-- For Markdown, the plugin preloads the opened source in the background and keeps a cache per preview. Right-click resolves against that cache synchronously; it does not wait for a request. If still loading, too large, ambiguous, or unsupported, it inserts only the file path without guessing line numbers. A successful Markdown citation covers the selected block's source lines, not necessarily only the selected words.
+- For Markdown, the plugin preloads the opened source in the background. A successful source read is also cached by path and reused by a new preview or session when its rendered Markdown matches the snapshot; failed reads are retried twice with backoff. Right-click resolves against the cache synchronously and never waits for a request. While the source is loading, reloading, or failed, the path-only menu item says so (`源码未就绪` / `源码读取失败`). If the source is loaded but the selected block is ambiguous or unsupported, it inserts only the file path without guessing line numbers. A successful Markdown citation covers the selected block's source lines, not necessarily only the selected words.
 - For other text renderers, it prefers explicit line markers; without markers it counts newline characters in preview text. In paginated previews, only currently loaded and displayed lines can be referenced.
 - Paths containing control characters are not inserted.
 - Paths and line ranges are plain text, not a structured attachment; they do not force the AI to read only those lines, and the AI still needs a file tool to inspect the file.

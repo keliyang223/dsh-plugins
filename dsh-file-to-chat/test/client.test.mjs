@@ -118,6 +118,31 @@ function contextMenuEvent(preview, overrides = {}) {
   return event
 }
 
+function markdownPreview(path, text) {
+  const paragraph = { tagName: 'P', textContent: text }
+  const node = { nodeType: 3, parentElement: { closest: () => paragraph } }
+  const markdown = {
+    contains: (item) => item === paragraph,
+    querySelectorAll: () => [],
+    textContent: text,
+  }
+  const body = { contains: (item) => item === node, querySelector: () => markdown }
+  const preview = {
+    querySelector: (selector) => selector === '[data-textpreview-body]' ? body :
+      selector === '[data-textpreview-path]' ? { getAttribute: () => path } : null,
+  }
+  attachSession(preview)
+  const selection = {
+    isCollapsed: false,
+    rangeCount: 1,
+    getRangeAt: () => ({
+      startContainer: node, endContainer: node, endOffset: 0,
+      intersectsNode: () => false, toString: () => text,
+    }),
+  }
+  return { preview, body, markdown, selection }
+}
+
 
 test('file context menu contribution inserts the path at the composer caret', () => {
   const effects = []
@@ -354,7 +379,7 @@ test('prefetched Markdown list source is mapped synchronously at right-click', a
   assert.equal(fetches, 1)
   const selectionMenu = contribution(contextMenus, 'file-to-chat.selection')
   const [notReady] = selectionMenu.resolve(contextMenus.opened.at(-1).target.value)
-  assert.equal(notReady.label, '插入路径到对话框') // not ready, immediate fallback
+  assert.equal(notReady.label, '插入路径到对话框（源码未就绪）') // not ready, immediate fallback
   await new Promise((resolve) => setImmediate(resolve))
   rightClick()
   assert.equal(fetches, 1) // no fetch on right-click
@@ -498,10 +523,119 @@ test('Markdown preview changes invalidate cached lines before background reload'
   mutation()
   rightClick()
   assert.equal(contribution(contextMenus, 'file-to-chat.selection')
-    .resolve(contextMenus.opened.at(-1).target.value)[0].label, '插入路径到对话框')
+    .resolve(contextMenus.opened.at(-1).target.value)[0].label, '插入路径到对话框（源码未就绪）')
   assert.equal(fetches, 1)
   timer()
   assert.equal(fetches, 2)
+  dispose()
+})
+
+test('a path-level source cache is reused by a new preview before its refresh finishes', async () => {
+  const path = '/tmp/reused.md'
+  const text = 'Cached paragraph'
+  const first = markdownPreview(path, text)
+  const second = markdownPreview(path, text)
+  const previews = [first.preview, second.preview]
+  const effects = []
+  const insertions = []
+  let fetches = 0
+  let currentSelection = first.selection
+  const { components, contextMenus, listeners } = loadPlugin({
+    getSelection: () => currentSelection,
+    useRef: () => ({ current: { closest: () => previews.shift() } }),
+    useEffect: (effect) => { effects.push(effect) },
+    fetch: async () => {
+      fetches++
+      if (fetches === 1) {
+        return { ok: true, headers: { get: () => null }, text: async () => `${text}\n` }
+      }
+      return new Promise(() => {})
+    },
+  })
+  const sourceAction = components.get('sidebar.right.tab.document.actions')
+  const input = components.get('conversation.input.dock')
+  sourceAction({ absolutePath: path, sessionId: 'session-1' })
+  const disposeFirst = effects[0]()
+  input({
+    inputActions: { captureInsertion: () => ({}), insertText: (value) => insertions.push(value) },
+    sessionId: 'session-1',
+  })
+  effects[1]()
+  await new Promise((resolve) => setImmediate(resolve))
+  disposeFirst()
+
+  sourceAction({ absolutePath: path, sessionId: 'session-2' })
+  const disposeSecond = effects[2]()
+  currentSelection = second.selection
+  fire(listeners, 'contextmenu', contextMenuEvent(second.preview))
+  const [action] = contribution(contextMenus, 'file-to-chat.selection')
+    .resolve(contextMenus.opened.at(-1).target.value)
+  assert.equal(action.label, '加入选中行到对话框')
+  action.run()
+  assert.equal(insertions.at(-1), `${path} 第 1 行 `)
+  assert.equal(fetches, 2)
+  disposeSecond()
+})
+
+test('a failed source request retries with backoff before succeeding', async () => {
+  const path = '/tmp/retry.md'
+  const item = markdownPreview(path, 'Retry paragraph')
+  const effects = []
+  const timers = []
+  let fetches = 0
+  const { components, contextMenus, listeners } = loadPlugin({
+    getSelection: () => item.selection,
+    useRef: () => ({ current: { closest: () => item.preview } }),
+    useEffect: (effect) => { effects.push(effect) },
+    setTimeout: (fn) => { timers.push(fn); return timers.length },
+    clearTimeout: () => {},
+    fetch: async () => {
+      fetches++
+      if (fetches < 3) throw new Error('network down')
+      return { ok: true, headers: { get: () => null }, text: async () => 'Retry paragraph\n' }
+    },
+  })
+  components.get('sidebar.right.tab.document.actions')({ absolutePath: path, sessionId: 'session-1' })
+  const dispose = effects[0]()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(fetches, 1)
+  timers.shift()()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(fetches, 2)
+  timers.shift()()
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(fetches, 3)
+  fire(listeners, 'contextmenu', contextMenuEvent(item.preview))
+  const [action] = contribution(contextMenus, 'file-to-chat.selection')
+    .resolve(contextMenus.opened.at(-1).target.value)
+  assert.equal(action.label, '加入选中行到对话框')
+  dispose()
+})
+
+test('the selection menu reports a failed source read instead of silently falling back', async () => {
+  const path = '/tmp/failed.md'
+  const item = markdownPreview(path, 'Failed paragraph')
+  const effects = []
+  const timers = []
+  const { components, contextMenus, listeners } = loadPlugin({
+    getSelection: () => item.selection,
+    useRef: () => ({ current: { closest: () => item.preview } }),
+    useEffect: (effect) => { effects.push(effect) },
+    setTimeout: (fn) => { timers.push(fn); return timers.length },
+    clearTimeout: () => {},
+    fetch: async () => { throw new Error('network down') },
+  })
+  components.get('sidebar.right.tab.document.actions')({ absolutePath: path, sessionId: 'session-1' })
+  const dispose = effects[0]()
+  await new Promise((resolve) => setImmediate(resolve))
+  timers.shift()()
+  await new Promise((resolve) => setImmediate(resolve))
+  timers.shift()()
+  await new Promise((resolve) => setImmediate(resolve))
+  fire(listeners, 'contextmenu', contextMenuEvent(item.preview))
+  const [action] = contribution(contextMenus, 'file-to-chat.selection')
+    .resolve(contextMenus.opened.at(-1).target.value)
+  assert.equal(action.label, '插入路径到对话框（源码读取失败）')
   dispose()
 })
 

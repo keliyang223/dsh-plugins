@@ -6,8 +6,33 @@ window.__ModuleLoader__.load({
     const { createElement: h, useEffect, useRef } = require('react')
     const module = { exports: {} }
     const markdownSources = new WeakMap()
+    const sourceStates = new WeakMap()
+    const sourcesByPath = new Map()
     const MAX_SOURCE_LENGTH = 2 * 1024 * 1024
     const PRELOAD_DELAY = 100
+    const RETRY_DELAYS = [400, 1200]
+    const SOURCE_CACHE_LIMIT = 8
+
+    function previewPathOf(preview) {
+      const node = preview?.querySelector?.('[data-textpreview-path]')
+      return node?.getAttribute?.('title') || node?.textContent?.trim()
+    }
+
+    function markdownTextOf(preview) {
+      const body = preview?.querySelector?.('[data-textpreview-body]')
+      return body?.querySelector?.('[data-document-markdown]')?.textContent ?? ''
+    }
+
+    // Keep the last successful source per path so a new preview/session can use
+    // it immediately. It is only seeded when the rendered Markdown matches the
+    // snapshot the source was read for, then refreshed in the background.
+    function rememberPathSource(path, text, rendered) {
+      sourcesByPath.delete(path)
+      sourcesByPath.set(path, { text, rendered })
+      while (sourcesByPath.size > SOURCE_CACHE_LIMIT) {
+        sourcesByPath.delete(sourcesByPath.keys().next().value)
+      }
+    }
 
     // Prefetch on opening/reloading a preview, NEVER during right-click. The
     // toolbar action slot is a list and does not replace the built-in renderer.
@@ -23,35 +48,92 @@ window.__ModuleLoader__.load({
         let controller = null
         let timer = null
         let sequence = 0
+        let retryTimer = null
         let lastMarkdown = body.querySelector('[data-document-markdown]')
         let lastContent = lastMarkdown?.textContent
+        const currentPath = () => previewPathOf(preview) || absolutePath
+        const setState = (status) => sourceStates.set(preview, { path: currentPath(), status })
+        const seedFromPathCache = (path) => {
+          const cached = path ? sourcesByPath.get(path) : undefined
+          if (!cached || cached.rendered !== (lastMarkdown?.textContent ?? '')) return false
+          sourcesByPath.delete(path)
+          sourcesByPath.set(path, cached)
+          markdownSources.set(preview, { path, text: cached.text })
+          setState('ready')
+          return true
+        }
         const load = () => {
           const revision = ++sequence
           controller?.abort()
-          controller = typeof AbortController === 'function' ? new AbortController() : null
-          markdownSources.delete(preview)
-          const path = preview.querySelector('[data-textpreview-path]')?.getAttribute('title') || absolutePath
+          if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null }
+          const path = currentPath()
           if (!path || typeof fetch !== 'function') return
-          try {
-            const url = new URL(`api/file?path=${encodeURIComponent(path)}`, document.baseURI)
-            fetch(url.href, controller ? { signal: controller.signal } : undefined).then(async (response) => {
-              if (!response.ok || Number(response.headers?.get?.('content-length')) > MAX_SOURCE_LENGTH) return
-              const text = await response.text()
-              if (active && revision === sequence && text.length <= MAX_SOURCE_LENGTH) {
-                markdownSources.set(preview, { path, text })
+          const renderedAtStart = markdownTextOf(preview)
+          const attempt = (retryIndex) => {
+            controller = typeof AbortController === 'function' ? new AbortController() : null
+            const requestController = controller
+            let url
+            try {
+              url = new URL(`api/file?path=${encodeURIComponent(path)}`, document.baseURI)
+            } catch (_) {
+              setState('failed')
+              return
+            }
+            fetch(url.href, requestController ? { signal: requestController.signal } : undefined).then(async (response) => {
+              if (!response.ok) {
+                throw new Error(`source request failed with HTTP ${response.status}`)
               }
-            }).catch(() => {})
-          } catch (_) { /* source unavailable: never guess a line */ }
+              if (Number(response.headers?.get?.('content-length')) > MAX_SOURCE_LENGTH) {
+                const error = new Error('source is too large')
+                error.permanent = true
+                throw error
+              }
+              const text = await response.text()
+              if (text.length > MAX_SOURCE_LENGTH) {
+                const error = new Error('source is too large')
+                error.permanent = true
+                throw error
+              }
+              return text
+            }).then((text) => {
+              if (!active || revision !== sequence) return
+              const pathNow = currentPath()
+              if (pathNow && pathNow !== path) return
+              if (markdownTextOf(preview) !== renderedAtStart) {
+                schedule()
+                return
+              }
+              markdownSources.set(preview, { path, text })
+              rememberPathSource(path, text, markdownTextOf(preview))
+              setState('ready')
+            }).catch((error) => {
+              if (!active || revision !== sequence || error?.name === 'AbortError') return
+              if (!error?.permanent && retryIndex < RETRY_DELAYS.length) {
+                setState('reloading')
+                retryTimer = setTimeout(() => {
+                  retryTimer = null
+                  if (active && revision === sequence) attempt(retryIndex + 1)
+                }, RETRY_DELAYS[retryIndex])
+                return
+              }
+              if (markdownSources.get(preview)?.path !== path) setState('failed')
+            })
+          }
+          attempt(0)
         }
         const schedule = () => {
           // A preview re-render can replace text without changing its path.
-          // Invalidate immediately; delayed reload coalesces streaming pages.
+          // Drop the old mapping immediately, show the not-ready hint, and
+          // reload after a short delay to coalesce streaming pages.
           markdownSources.delete(preview)
           ++sequence
           controller?.abort()
+          if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null }
+          setState('reloading')
           if (timer !== null) clearTimeout(timer)
           timer = setTimeout(() => { timer = null; load() }, PRELOAD_DELAY)
         }
+        if (!seedFromPathCache(currentPath())) setState('loading')
         load()
         // The preview can receive more pages or reload without changing path.
         // Only content mutations invalidate; the toolbar lives outside body.
@@ -69,9 +151,11 @@ window.__ModuleLoader__.load({
           active = false
           ++sequence
           if (timer !== null) clearTimeout(timer)
+          if (retryTimer !== null) clearTimeout(retryTimer)
           controller?.abort()
           observer?.disconnect()
           markdownSources.delete(preview)
+          sourceStates.delete(preview)
         }
       }, [absolutePath])
       return h('span', {
@@ -106,9 +190,24 @@ window.__ModuleLoader__.load({
 
     function sourceFor(preview) {
       const cached = markdownSources.get(preview)
-      const pathNode = preview.querySelector('[data-textpreview-path]')
-      const path = pathNode?.getAttribute('title') || pathNode?.textContent?.trim()
-      return cached && cached.path === path ? cached.text : null
+      const path = previewPathOf(preview)
+      if (cached && cached.path === path) return cached.text
+      const shared = path ? sourcesByPath.get(path) : undefined
+      if (shared && shared.rendered === markdownTextOf(preview)) return shared.text
+      return null
+    }
+
+    function sourceStatusFor(preview) {
+      const state = sourceStates.get(preview)
+      if (state && state.path && state.path !== previewPathOf(preview)) return 'loading'
+      return state?.status ?? 'loading'
+    }
+
+    function sourceHintFor(status, hasLines) {
+      if (hasLines) return ''
+      if (status === 'failed') return '（源码读取失败）'
+      if (status === 'loading' || status === 'reloading') return '（源码未就绪）'
+      return ''
     }
 
     function blockFor(node, markdown) {
@@ -351,7 +450,8 @@ window.__ModuleLoader__.load({
         const mention = pathForFile(value.path)
         if (mention === undefined) return []
         const suffix = value.lines ? lineText(value.lines) : ''
-        const label = value.lines ? '加入选中行到对话框' : '插入路径到对话框'
+        const hint = sourceHintFor(value.sourceStatus, Boolean(value.lines))
+        const label = value.lines ? '加入选中行到对话框' : `插入路径到对话框${hint}`
         const available = inputActionsFor(value.sessionId) !== undefined
         return [{
           id: 'insertSelection',
@@ -396,8 +496,7 @@ window.__ModuleLoader__.load({
           if (!selection || selection.isCollapsed || selection.rangeCount === 0) return
           const range = selection.getRangeAt(0)
           if (!body.contains(range.startContainer) || !body.contains(range.endContainer)) return
-          const titleNode = preview.querySelector('[data-textpreview-path]')
-          const path = titleNode?.getAttribute('title') || titleNode?.textContent?.trim()
+          const path = previewPathOf(preview)
           if (pathForFile(path) === undefined) return
           const sessionId = preview.querySelector('[data-file-to-chat-source]')?.getAttribute('data-session-id')
           if (!sessionId) return
@@ -407,7 +506,12 @@ window.__ModuleLoader__.load({
           // Unready or ambiguous source gets a path without invented lines.
           ctx.contextMenus.open({
             kind: 'fileToChatSelection',
-            value: { sessionId, path, lines: selectedLines(preview) },
+            value: {
+              sessionId,
+              path,
+              lines: selectedLines(preview),
+              sourceStatus: body.querySelector('[data-document-markdown]') ? sourceStatusFor(preview) : 'ready',
+            },
           }, { x: event.clientX, y: event.clientY })
         }
         document.addEventListener('contextmenu', onContextMenu, true)
