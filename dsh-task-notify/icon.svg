@@ -1,0 +1,11 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="task-notify-accent" x1="8" y1="6" x2="30" y2="31" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F5C16C" />
+      <stop offset="1" stop-color="#D98A3D" />
+    </linearGradient>
+  </defs>
+  <path d="M18 5.75c-4.5 0-7.85 3.3-7.85 7.95v4.15c0 2.05-.95 3.65-2.45 5-.68.62-.24 1.78.68 1.78h19.24c.92 0 1.36-1.16.68-1.78-1.5-1.35-2.45-2.95-2.45-5v-4.15c0-4.65-3.35-7.95-7.85-7.95Z" fill="url(#task-notify-accent)" fill-opacity="0.16" stroke="url(#task-notify-accent)" stroke-width="2.4" stroke-linejoin="round" />
+  <path d="M14.9 28.1a3.25 3.25 0 0 0 6.2 0" stroke="url(#task-notify-accent)" stroke-width="2.4" stroke-linecap="round" />
+  <path d="m14.4 17.4 2.5 2.5 4.8-5" stroke="url(#task-notify-accent)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

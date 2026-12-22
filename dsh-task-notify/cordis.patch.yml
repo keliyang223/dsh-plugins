@@ -1,0 +1,4 @@
+# Add the Client-only task notifier to the Web profile.
+- insert:
+    - id: ui-task-notify
+      name: dsh-task-notify

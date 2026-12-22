@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Task completion notifications",
+    "description": "Shows a system notification with the session title when a task finishes running in DeepSeek Harness; click it to open that session. If system notifications are unavailable or refused, an in-app notice appears in the bottom-right corner. Subagent sessions do not notify separately, and OS notification permissions and Focus Assist apply. No model requests or stored data."
+  }
+}

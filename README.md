@@ -7,6 +7,7 @@
 | **dsh-file-to-chat** | 在 DSH Web 文件树中将文件、文件夹或文本预览选中行引用插入当前对话草稿；不自动发送，也不读取或上传文件内容。 | [插件 README](dsh-file-to-chat/README.md) · [English](dsh-file-to-chat/README.en.md) |
 | **dsh-file-write** | 在右侧预览编辑并保存 Markdown 等文本文件；在文件树右键创建、重命名文件及目录，或移入系统废纸篓，支持版本冲突防护。 | [插件 README](dsh-file-write/README.md) · [English](dsh-file-write/README.en.md) |
 | **dsh-markdown** | 为 Markdown 预览添加可折叠目录，自动扫描标题，点击目录项可滚动到对应标题，并记住目录显示状态。 | [README](dsh-markdown/README.md) |
+| **dsh-task-notify** | 在 DSH 会话的一轮任务结束时弹出系统通知并显示会话标题；系统通知不可用时回退为窗口右下角的应用内提醒。点击提醒可打开对应会话，不读取会话消息。 | [插件 README](dsh-task-notify/README.md) |
 
 ## 使用案例：将目录加入对话
 
@@ -28,7 +29,7 @@
 
 ## 安装
 
-三个插件都要求 DeepSeek Harness 桌面版 `0.3.0-rc.3` 或更新的 0.3.x。在 **插件** 页面点击 **添加插件** 选择对应的插件目录，或让代理调用 `plugin_manager` 的 `install_bundle`。各插件的使用、限制与卸载说明见对应 README。
+这些插件都要求 DeepSeek Harness 桌面版 `0.3.0-rc.3` 或更新的 0.3.x。在 **插件** 页面点击 **添加插件** 选择对应的插件目录，或让代理调用 `plugin_manager` 的 `install_bundle`。各插件的使用、限制与卸载说明见对应 README。
 
 ## English
 
@@ -39,6 +40,7 @@ This repository contains extensions for DeepSeek Harness (DSH).
 | **dsh-file-to-chat** | Insert a file, directory, or selected text-preview lines into the current DSH Web conversation draft. It does not send messages automatically or read and upload file contents. | [README](dsh-file-to-chat/README.en.md) |
 | **dsh-file-write** | Edit and save Markdown and other text files in the right-hand preview. Create and rename files or directories, or move them to the system Trash from the file tree, with version-conflict protection. | [README](dsh-file-write/README.en.md) |
 | **dsh-markdown** | Adds a persistent, collapsible table of contents to Markdown previews. It scans headings, scrolls to the selected heading, and remembers the TOC visibility state. | [README](dsh-markdown/README.md) |
+| **dsh-task-notify** | Shows a system notification with the session title when a DSH session finishes a turn, falling back to an in-app notice in the bottom-right corner when system notifications are unavailable. Clicking the notice opens that session; it does not read session messages. | [README](dsh-task-notify/README.md) |
 
 ## Installation
 
