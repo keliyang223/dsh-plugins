@@ -28,6 +28,42 @@ window.__ModuleLoader__.load({
       return typeof value === 'string' ? value.trim() : ''
     }
 
+    function isMacPlatform() {
+      try {
+        const nav = globalThis.navigator
+        return /Mac/iu.test(nav?.platform || nav?.userAgent || '')
+      } catch {
+        return false
+      }
+    }
+
+    // macOS Desktop delegates completion alerts to the Host half, which shows
+    // a native always-on-top card at the desktop's bottom-right even while
+    // other apps are frontmost. Avoid a duplicate in-page card in that case.
+    function nativeDesktopOverlayOwnedByHost() {
+      try {
+        return isMacPlatform() && globalThis.window?.dshDesktop !== undefined
+      } catch {
+        return false
+      }
+    }
+
+    // macOS suppresses an app's own notification banners while that app is
+    // frontmost. In the browser Web UI (or a non-macOS build) a focused page
+    // still gets an in-app reminder instead of relying on a banner the OS may
+    // route silently to Notification Center.
+    function pageIsForeground() {
+      try {
+        const doc = globalThis.document
+        return doc !== undefined
+          && doc.visibilityState === 'visible'
+          && typeof doc.hasFocus === 'function'
+          && doc.hasFocus()
+      } catch {
+        return false
+      }
+    }
+
     function notificationBody(row, t) {
       return cleanText(row.title) || cleanText(row.displayTitle) || t('untitled')
     }
@@ -209,7 +245,9 @@ window.__ModuleLoader__.load({
         h('div', { role: 'status' },
           h('div', { style: { fontSize: '14px', fontWeight: 600, lineHeight: '20px', overflowWrap: 'anywhere' } }, notice.title),
           h('div', { style: { marginTop: '4px', fontSize: '13px', lineHeight: '20px', color: 'var(--dsw-alias-label-secondary)', overflowWrap: 'anywhere' } }, notice.body),
-          h('div', { style: { marginTop: '6px', fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)' } }, notice.note)),
+          notice.note
+            ? h('div', { style: { marginTop: '6px', fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-label-secondary)' } }, notice.note)
+            : null),
         h('div', { style: { display: 'flex', gap: '8px', marginTop: '10px' } },
           h('button', {
             type: 'button',
@@ -253,7 +291,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function createNotifier(ctx, t, showFallback, isDisposed) {
+    function createNotifier(ctx, t, showNotice, isDisposed) {
       return function notify(row) {
         if (isDisposed()) return
         const task = {
@@ -261,12 +299,19 @@ window.__ModuleLoader__.load({
           title: t('title'),
           body: notificationBody(row, t),
         }
+        // Watching DSH while the task finishes must still produce a visible
+        // reminder, even though an OS banner may be suppressed in the
+        // foreground (notably on macOS).
+        if (isMacPlatform() && pageIsForeground()) {
+          showNotice(task, '')
+          return
+        }
         let fellBack = false
         const fail = (message, error) => {
           if (isDisposed() || fellBack) return
           fellBack = true
           warn(message, error)
-          showFallback(task)
+          showNotice(task, t('fallbackNote'))
         }
         const NativeNotification = globalThis.Notification
         if (typeof NativeNotification !== 'function' || NativeNotification.permission === 'denied') {
@@ -297,6 +342,7 @@ window.__ModuleLoader__.load({
 
     module.exports.inject = ['sessions', 'locale', 'slots']
     module.exports.apply = function apply(ctx) {
+      if (nativeDesktopOverlayOwnedByHost()) return
       ctx.effect(
         () => ctx.locale.register(NAMESPACE, dictionaries),
         'task-notify: dictionaries',
@@ -309,13 +355,13 @@ window.__ModuleLoader__.load({
         fallbackStore.dispose()
       }, 'task-notify: in-app fallback')
 
-      const update = createCompletionWatcher(createNotifier(ctx, t, (task) => {
+      const update = createCompletionWatcher(createNotifier(ctx, t, (task, note) => {
         if (disposed) return
         fallbackStore.push({
           sessionId: task.sessionId,
           title: task.title,
           body: task.body,
-          note: t('fallbackNote'),
+          note,
           openLabel: t('openSession'),
           dismissLabel: t('dismiss'),
         })

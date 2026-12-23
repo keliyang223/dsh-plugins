@@ -82,6 +82,7 @@ function loadPlugin(Notification, options = {}) {
       load(definition) { registration = definition },
     },
     focus() { focusCalls += 1 },
+    dshDesktop: options.dshDesktop,
   }
   const sandbox = {
     window,
@@ -89,6 +90,8 @@ function loadPlugin(Notification, options = {}) {
     console: { warn: (...args) => { warnings.push(args.map(String).join(' ')) } },
     setTimeout: timers?.setTimeout,
     clearTimeout: timers?.clearTimeout,
+    document: options.document,
+    navigator: options.navigator,
   }
   vm.runInNewContext(clientSource, sandbox, { filename: 'dsh-task-notify/lib/client.js' })
   assert.equal(registration.id, PLUGIN_ID)
@@ -197,6 +200,13 @@ function createHarness({ initialRows = [], active = 'zh', workspace } = {}) {
       }
       disposers.length = 0
     },
+  }
+}
+
+function createDocument({ visibilityState = 'visible', focused = true } = {}) {
+  return {
+    visibilityState,
+    hasFocus: () => focused,
   }
 }
 
@@ -535,6 +545,114 @@ test('refused or failing permission requests leave the task update intact', asyn
   assert.match(second.warnings[0], /permission could not be requested/)
   assert.equal(renderToasts(secondHarness).cards.length, 1)
   secondHarness.dispose()
+})
+
+test('shows an in-app reminder instead of relying on a system banner when the window is foreground', () => {
+  const Notification = createNotificationClass({ permission: 'default' })
+  const timers = createFakeTimers()
+  const loaded = loadPlugin(Notification, {
+    document: createDocument({ visibilityState: 'visible', focused: true }),
+    navigator: { platform: 'MacIntel' },
+    timers,
+  })
+  const harness = createHarness({
+    initialRows: [row('s1', { title: '生成周报', running: true })],
+  })
+  loaded.plugin.apply(harness.ctx)
+
+  harness.emit([row('s1', { title: '生成周报', running: false })])
+  assert.equal(Notification.instances.length, 0, 'foreground completion does not rely on the OS banner')
+  assert.equal(Notification.state.requests, 0, 'no notification permission is needed for an in-app reminder')
+  assert.deepEqual(loaded.warnings, [])
+
+  const { tree, cards } = renderToasts(harness)
+  assert.equal(cards.length, 1)
+  const text = textOf(tree)
+  for (const expected of ['任务已结束', '生成周报', '打开会话', '关闭']) {
+    assert.ok(text.includes(expected), `in-app notice should include ${expected}`)
+  }
+  assert.equal(text.includes('系统通知不可用'), false, 'a foreground reminder is not a failure fallback')
+
+  timers.tick(8000)
+  assert.equal(renderToasts(harness).cards.length, 0)
+  harness.dispose()
+})
+
+test('re-checks window foreground state per completion and uses system notifications while blurred or hidden', () => {
+  const Notification = createNotificationClass()
+  const timers = createFakeTimers()
+  let visibilityState = 'visible'
+  let focused = false
+  const loaded = loadPlugin(Notification, {
+    document: {
+      get visibilityState() { return visibilityState },
+      hasFocus: () => focused,
+    },
+    navigator: { platform: 'MacIntel' },
+    timers,
+  })
+  const harness = createHarness({
+    initialRows: [row('s1', { title: '构建项目', running: true })],
+  })
+  loaded.plugin.apply(harness.ctx)
+
+  harness.emit([row('s1', { title: '构建项目', running: false })])
+  assert.equal(Notification.instances.length, 1, 'a blurred page uses the system notification')
+  assert.equal(renderToasts(harness).cards.length, 0)
+
+  focused = true
+  harness.emit([row('s1', { title: '构建项目', running: true })])
+  harness.emit([row('s1', { title: '构建项目', running: false })])
+  assert.equal(Notification.instances.length, 1)
+  assert.equal(renderToasts(harness).cards.length, 1, 'the now-focused window shows an in-app reminder')
+  timers.tick(8000)
+
+  visibilityState = 'hidden'
+  harness.emit([row('s1', { title: '构建项目', running: true })])
+  harness.emit([row('s1', { title: '构建项目', running: false })])
+  assert.equal(Notification.instances.length, 2, 'a hidden page uses the system notification even if it keeps focus')
+  assert.equal(renderToasts(harness).cards.length, 0)
+  assert.deepEqual(loaded.warnings, [])
+  harness.dispose()
+})
+
+test('macOS Desktop delegates completion alerts to the Host desktop overlay', () => {
+  const Notification = createNotificationClass()
+  const timers = createFakeTimers()
+  const loaded = loadPlugin(Notification, {
+    dshDesktop: { protocolVersion: 1 },
+    navigator: { platform: 'MacIntel' },
+    document: createDocument({ visibilityState: 'visible', focused: true }),
+    timers,
+  })
+  const harness = createHarness({
+    initialRows: [row('s1', { title: '生成周报', running: true })],
+  })
+  loaded.plugin.apply(harness.ctx)
+
+  harness.emit([row('s1', { title: '生成周报', running: false })])
+  assert.equal(Notification.instances.length, 0, 'the Client does not issue a duplicate system notification')
+  assert.equal(harness.slotRegistrations.length, 0, 'the Client does not mount a duplicate in-page reminder')
+  assert.deepEqual(loaded.warnings, [])
+  harness.dispose()
+})
+
+test('non-macOS foreground windows keep using system notifications', () => {
+  const Notification = createNotificationClass()
+  const loaded = loadPlugin(Notification, {
+    document: createDocument({ visibilityState: 'visible', focused: true }),
+    navigator: { platform: 'Win32' },
+  })
+  const harness = createHarness({
+    initialRows: [row('s1', { title: '构建项目', running: true })],
+  })
+  loaded.plugin.apply(harness.ctx)
+
+  harness.emit([row('s1', { title: '构建项目', running: false })])
+  assert.equal(Notification.instances.length, 1)
+  assert.equal(renderToasts(harness).cards.length, 0)
+  assert.deepEqual(loaded.warnings, [])
+  harness.dispose()
 })
 
 test('notification construction failures are reported and later completions still try', () => {

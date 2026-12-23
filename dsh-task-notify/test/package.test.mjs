@@ -28,11 +28,14 @@ test('package manifest exports the runtime, locales, icon, patch, and client met
     if (target.includes('*')) continue
     assert.equal(existsSync(join(root, target)), true, `missing export target ${target}`)
   }
-  for (const required of ['lib/index.js', 'lib/client.js', 'cordis.patch.yml', 'locale/*.json', 'icon.svg']) {
+  for (const required of ['lib/index.js', 'lib/client.js', 'native/dsh-notify-toast', 'native/overlay.swift', 'cordis.patch.yml', 'locale/*.json', 'icon.svg']) {
     assert.ok(manifest.files.includes(required), `files must include ${required}`)
   }
-  for (const relative of ['locale/en.json', 'locale/zh.json', 'icon.svg']) {
+  for (const relative of ['locale/en.json', 'locale/zh.json', 'icon.svg', 'native/dsh-notify-toast', 'native/overlay.swift']) {
     assert.equal(existsSync(join(root, relative)), true, `missing packaged file ${relative}`)
+  }
+  if (process.platform === 'darwin') {
+    assert.notEqual(statSync(join(root, 'native/dsh-notify-toast')).mode & 0o111, 0, 'native toast helper must be executable')
   }
 })
 
@@ -71,8 +74,9 @@ test('icon is a small, self-contained, original bell SVG', () => {
   assert.ok((icon.match(/<\/svg>/g) ?? []).length === 1)
 })
 
-test('Host entry is a valid ESM module with a no-op apply', async () => {
+test('Host entry is a valid ESM module and stays inert outside the macOS Desktop Host', async () => {
   const module = await import(pathToFileURL(join(root, 'lib/index.js')).href)
   assert.equal(typeof module.apply, 'function')
-  assert.equal(module.apply(), undefined)
+  assert.equal(typeof module.createCompletionTracker, 'function')
+  assert.equal(module.apply(), undefined, 'Host apply stays inert outside the macOS Desktop Host')
 })

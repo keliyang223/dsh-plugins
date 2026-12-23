@@ -2,7 +2,7 @@
   "name": "dsh-task-notify",
   "version": "0.1.0",
   "private": true,
-  "description": "Show a system notification with the session title when a DeepSeek Harness task finishes",
+  "description": "Show a desktop notification with the session title when a DeepSeek Harness task finishes",
   "type": "module",
   "main": "./lib/index.js",
   "icon": "./icon.svg",
@@ -17,13 +17,20 @@
   "files": [
     "lib/index.js",
     "lib/client.js",
+    "native/dsh-notify-toast",
+    "native/overlay.swift",
+    "scripts/build-native.mjs",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg"
   ],
-  "engines": { "dsh": "^0.3.0-rc.3" },
+  "engines": {
+    "dsh": "^0.3.0-rc.3"
+  },
   "dsh": {
-    "bundle": { "patch": "./cordis.patch.yml" },
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
     "client": {
       "inject": [
         "@deepseek-ai/dsh-api-session-controller",
@@ -35,6 +42,7 @@
   },
   "scripts": {
     "build": "node --check lib/index.js && node --check lib/client.js",
+    "build:native": "node scripts/build-native.mjs",
     "test": "node --test test/*.test.mjs"
   }
 }
